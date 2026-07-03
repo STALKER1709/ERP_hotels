@@ -47,6 +47,7 @@ export default function ReservationsPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
+  const [queuedMessage, setQueuedMessage] = useState<string | null>(null);
   const [form, setForm] = useState(emptyForm);
 
   function loadData(hotelId: string): void {
@@ -73,19 +74,30 @@ export default function ReservationsPage(): JSX.Element {
     event.preventDefault();
     if (!currentHotelId) return;
     setFormError(null);
+    setQueuedMessage(null);
     try {
-      await apiClient.post(`/hotels/${currentHotelId}/reservations`, {
-        hotelId: currentHotelId,
-        roomId: form.roomId,
-        guest: { firstName: form.firstName, lastName: form.lastName, phone: form.phone || undefined },
-        checkInDate: form.checkInDate,
-        checkOutDate: form.checkOutDate,
-        adults: 1,
-        children: 0,
-      });
+      const result = await apiClient.postQueueable(
+        `/hotels/${currentHotelId}/reservations`,
+        {
+          hotelId: currentHotelId,
+          roomId: form.roomId,
+          guest: { firstName: form.firstName, lastName: form.lastName, phone: form.phone || undefined },
+          checkInDate: form.checkInDate,
+          checkOutDate: form.checkOutDate,
+          adults: 1,
+          children: 0,
+        },
+        `Reservation ${form.firstName} ${form.lastName}`,
+      );
       setShowForm(false);
       setForm(emptyForm);
-      loadData(currentHotelId);
+      if (result.queued) {
+        setQueuedMessage(
+          "Pas de connexion : la reservation a ete enregistree localement et sera synchronisee automatiquement au retour du reseau.",
+        );
+      } else {
+        loadData(currentHotelId);
+      }
     } catch (err) {
       setFormError(err instanceof ApiError ? err.message : "Erreur lors de la creation");
     }
@@ -114,14 +126,23 @@ export default function ReservationsPage(): JSX.Element {
         </button>
       </div>
 
+      {queuedMessage ? (
+        <p className="mb-4 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-sm px-4 py-3">
+          {queuedMessage}
+        </p>
+      ) : null}
+
       {showForm ? (
         <form
           onSubmit={handleCreate}
           className="bg-white rounded-xl border border-slate-200 p-5 mb-5 grid grid-cols-2 sm:grid-cols-3 gap-4"
         >
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">{t("reservations.room")}</label>
+            <label htmlFor="res-room" className="block text-xs font-medium text-slate-500 mb-1">
+              {t("reservations.room")}
+            </label>
             <select
+              id="res-room"
               required
               value={form.roomId}
               onChange={(e) => setForm((f) => ({ ...f, roomId: e.target.value }))}
@@ -136,8 +157,11 @@ export default function ReservationsPage(): JSX.Element {
             </select>
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Prenom</label>
+            <label htmlFor="res-first-name" className="block text-xs font-medium text-slate-500 mb-1">
+              Prenom
+            </label>
             <input
+              id="res-first-name"
               required
               value={form.firstName}
               onChange={(e) => setForm((f) => ({ ...f, firstName: e.target.value }))}
@@ -145,8 +169,11 @@ export default function ReservationsPage(): JSX.Element {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Nom</label>
+            <label htmlFor="res-last-name" className="block text-xs font-medium text-slate-500 mb-1">
+              Nom
+            </label>
             <input
+              id="res-last-name"
               required
               value={form.lastName}
               onChange={(e) => setForm((f) => ({ ...f, lastName: e.target.value }))}
@@ -154,16 +181,22 @@ export default function ReservationsPage(): JSX.Element {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">Telephone</label>
+            <label htmlFor="res-phone" className="block text-xs font-medium text-slate-500 mb-1">
+              Telephone
+            </label>
             <input
+              id="res-phone"
               value={form.phone}
               onChange={(e) => setForm((f) => ({ ...f, phone: e.target.value }))}
               className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">{t("reservations.checkin")}</label>
+            <label htmlFor="res-checkin" className="block text-xs font-medium text-slate-500 mb-1">
+              {t("reservations.checkin")}
+            </label>
             <input
+              id="res-checkin"
               type="date"
               required
               value={form.checkInDate}
@@ -172,8 +205,11 @@ export default function ReservationsPage(): JSX.Element {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-500 mb-1">{t("reservations.checkout")}</label>
+            <label htmlFor="res-checkout" className="block text-xs font-medium text-slate-500 mb-1">
+              {t("reservations.checkout")}
+            </label>
             <input
+              id="res-checkout"
               type="date"
               required
               value={form.checkOutDate}

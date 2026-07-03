@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+
+    env:
+      DATABASE_URL: "postgresql://erp_hotels:changeme@localhost:5432/erp_hotels?schema=public"
+      REDIS_URL: "redis://localhost:6379"
+      JWT_ACCESS_SECRET: "ci-only-secret-not-for-production-use-32chars"
+      JWT_REFRESH_SECRET: "ci-only-secret-not-for-production-use-32ch2"
+      LICENSE_SIGNING_SECRET: "ci-only-secret-not-for-production-use-32ch3"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma client
+        run: pnpm --filter @erp-hotels/api prisma:generate
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Unit tests (API)
+        run: pnpm --filter @erp-hotels/api test
+
+      - name: Build
+        run: pnpm build

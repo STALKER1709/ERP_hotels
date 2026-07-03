@@ -248,4 +248,35 @@ describe("LicensingService", () => {
       expect(result.limits?.maxSites).toBe(plan.maxSites);
     });
   });
+
+  describe("findLicensesExpiringSoon", () => {
+    it("queries only ACTIVE licenses expiring within the given horizon", async () => {
+      const findManyMock = jest.fn().mockResolvedValue([]);
+      const prisma = { license: { findMany: findManyMock } } as unknown as PrismaService;
+      const service = new LicensingService(prisma, hmacService, buildAudit(), buildConfig());
+
+      await service.findLicensesExpiringSoon(15);
+
+      expect(findManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: expect.objectContaining({ status: LICENSE_STATUS.ACTIVE }),
+        }),
+      );
+    });
+
+    it("marks the license as reminded", async () => {
+      const updateMock = jest.fn().mockResolvedValue({});
+      const prisma = { license: { update: updateMock } } as unknown as PrismaService;
+      const service = new LicensingService(prisma, hmacService, buildAudit(), buildConfig());
+
+      await service.markReminderSent("license-1");
+
+      expect(updateMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "license-1" },
+          data: expect.objectContaining({ lastReminderSentAt: expect.any(Date) }),
+        }),
+      );
+    });
+  });
 });

@@ -16,6 +16,7 @@ import { HousekeepingModule } from "./housekeeping/housekeeping.module";
 import { MaintenanceModule } from "./maintenance/maintenance.module";
 import { ReportingModule } from "./reporting/reporting.module";
 import { NotificationsModule } from "./notifications/notifications.module";
+import { QueueModule } from "./jobs/queue.module";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { PermissionsGuard } from "./common/guards/permissions.guard";
 import { HealthController } from "./health.controller";
@@ -42,6 +43,7 @@ import { HealthController } from "./health.controller";
     HousekeepingModule,
     MaintenanceModule,
     ReportingModule,
+    QueueModule,
   ],
   controllers: [HealthController],
   providers: [

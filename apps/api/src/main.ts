@@ -5,11 +5,19 @@ import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import { AppModule } from "./app.module";
 import { AllExceptionsFilter } from "./common/filters/all-exceptions.filter";
+import { StructuredLogger } from "./common/logging/structured-logger.service";
 import type { EnvConfig } from "./config/env.validation";
 
 async function bootstrap(): Promise<void> {
+  // Logs JSON structures en production (ingestion facile par un collecteur
+  // centralise) ; format lisible par defaut en developpement.
+  const logger =
+    process.env.NODE_ENV === "production"
+      ? new StructuredLogger()
+      : undefined;
+
   const app = await NestFactory.create(AppModule, {
-    logger: ["error", "warn", "log"],
+    logger: logger ?? ["error", "warn", "log"],
   });
 
   const config = app.get(ConfigService<EnvConfig, true>);

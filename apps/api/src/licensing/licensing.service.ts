@@ -217,6 +217,33 @@ export class LicensingService {
     return this.computeEffectiveLimits(license);
   }
 
+  /**
+   * Licences actives qui expirent dans les `daysAhead` prochains jours et
+   * n'ont pas deja recu de relance dans les dernieres 24h (evite le spam si
+   * le job tourne plusieurs fois le meme jour).
+   */
+  async findLicensesExpiringSoon(daysAhead: number) {
+    const now = new Date();
+    const horizon = new Date(now.getTime() + daysAhead * 24 * 60 * 60 * 1000);
+    const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+    return this.prisma.license.findMany({
+      where: {
+        status: LICENSE_STATUS.ACTIVE,
+        expiresAt: { gte: now, lte: horizon },
+        OR: [{ lastReminderSentAt: null }, { lastReminderSentAt: { lt: oneDayAgo } }],
+      },
+      include: { organization: true, plan: true },
+    });
+  }
+
+  async markReminderSent(licenseId: string): Promise<void> {
+    await this.prisma.license.update({
+      where: { id: licenseId },
+      data: { lastReminderSentAt: new Date() },
+    });
+  }
+
   async suspendLicense(licenseId: string, actorUserId: string): Promise<void> {
     const license = await this.prisma.license.update({
       where: { id: licenseId },

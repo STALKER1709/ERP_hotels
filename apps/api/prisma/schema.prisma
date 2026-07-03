@@ -211,9 +211,10 @@ model License {
   maxRoomsOverride Int?
   maxUsersOverride Int?
 
-  lastValidatedAt DateTime?
-  suspendedAt     DateTime?
-  revokedAt       DateTime?
+  lastValidatedAt     DateTime?
+  lastReminderSentAt  DateTime?
+  suspendedAt         DateTime?
+  revokedAt           DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
