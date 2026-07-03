@@ -1,0 +1,43 @@
+import { Module } from "@nestjs/common";
+import { ConfigModule } from "@nestjs/config";
+import { APP_GUARD } from "@nestjs/core";
+import { ThrottlerGuard, ThrottlerModule } from "@nestjs/throttler";
+import { validateEnv } from "./config/env.validation";
+import { PrismaModule } from "./prisma/prisma.module";
+import { AuditModule } from "./audit/audit.module";
+import { SecurityModule } from "./security/security.module";
+import { AuthModule } from "./auth/auth.module";
+import { LicensingModule } from "./licensing/licensing.module";
+import { HotelsModule } from "./hotels/hotels.module";
+import { RoomsModule } from "./rooms/rooms.module";
+import { ReservationsModule } from "./reservations/reservations.module";
+import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
+import { PermissionsGuard } from "./common/guards/permissions.guard";
+import { HealthController } from "./health.controller";
+
+@Module({
+  imports: [
+    ConfigModule.forRoot({
+      isGlobal: true,
+      validate: validateEnv,
+    }),
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60_000, limit: 100 }],
+    }),
+    PrismaModule,
+    AuditModule,
+    SecurityModule,
+    AuthModule,
+    LicensingModule,
+    HotelsModule,
+    RoomsModule,
+    ReservationsModule,
+  ],
+  controllers: [HealthController],
+  providers: [
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: PermissionsGuard },
+  ],
+})
+export class AppModule {}
