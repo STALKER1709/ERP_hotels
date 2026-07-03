@@ -1,4 +1,4 @@
-import { UnauthorizedException } from "@nestjs/common";
+import { ForbiddenException, UnauthorizedException } from "@nestjs/common";
 import type { ConfigService } from "@nestjs/config";
 import type { JwtService } from "@nestjs/jwt";
 import { AuthService } from "./auth.service";
@@ -6,6 +6,7 @@ import { PasswordService } from "../security/password.service";
 import { HmacService } from "../security/hmac.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { AuditService } from "../audit/audit.service";
+import type { NotificationService } from "../notifications/notification.service";
 import type { EnvConfig } from "../config/env.validation";
 
 const REFRESH_SECRET = "test-refresh-secret-of-at-least-32-characters";
@@ -29,7 +30,11 @@ describe("AuthService", () => {
     return { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
   }
 
-  async function buildActiveUser(password: string) {
+  function buildNotifications(): NotificationService {
+    return { send: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationService;
+  }
+
+  async function buildActiveUser(password: string, overrides: Record<string, unknown> = {}) {
     return {
       id: "user-1",
       email: "reception@hotel.cm",
@@ -40,14 +45,29 @@ describe("AuthService", () => {
       organizationId: "org-1",
       hotelId: "hotel-1",
       role: { name: "RECEPTION" },
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      ...overrides,
     };
+  }
+
+  function buildService(prisma: PrismaService, audit: AuditService = buildAudit()) {
+    return new AuthService(
+      prisma,
+      buildJwt(),
+      passwordService,
+      hmacService,
+      audit,
+      buildNotifications(),
+      buildConfig(),
+    );
   }
 
   it("rejects login with an unknown email without revealing that the account is missing", async () => {
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue(null) },
     } as unknown as PrismaService;
-    const service = new AuthService(prisma, buildJwt(), passwordService, hmacService, buildAudit(), buildConfig());
+    const service = buildService(prisma);
 
     await expect(service.login("nobody@hotel.cm", "whatever", {})).rejects.toThrow(
       UnauthorizedException,
@@ -60,12 +80,47 @@ describe("AuthService", () => {
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue(user), update: jest.fn() },
     } as unknown as PrismaService;
-    const service = new AuthService(prisma, buildJwt(), passwordService, hmacService, audit, buildConfig());
+    const service = buildService(prisma, audit);
 
     await expect(service.login(user.email, "WrongPassword!", {})).rejects.toThrow(
       UnauthorizedException,
     );
     expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "auth.login.failed" }));
+  });
+
+  it("locks the account after reaching the maximum number of failed attempts", async () => {
+    const user = await buildActiveUser("CorrectHorseBattery9!", { failedLoginAttempts: 4 });
+    const audit = buildAudit();
+    const updateMock = jest.fn().mockResolvedValue(user);
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue(user), update: updateMock },
+    } as unknown as PrismaService;
+    const service = buildService(prisma, audit);
+
+    await expect(service.login(user.email, "WrongPassword!", {})).rejects.toThrow(
+      UnauthorizedException,
+    );
+
+    expect(updateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({ failedLoginAttempts: 0, lockedUntil: expect.any(Date) }),
+      }),
+    );
+    expect(audit.log).toHaveBeenCalledWith(expect.objectContaining({ action: "auth.account_locked" }));
+  });
+
+  it("rejects login while the account is still locked, even with the correct password", async () => {
+    const user = await buildActiveUser("CorrectHorseBattery9!", {
+      lockedUntil: new Date(Date.now() + 60_000),
+    });
+    const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue(user) },
+    } as unknown as PrismaService;
+    const service = buildService(prisma);
+
+    await expect(service.login(user.email, "CorrectHorseBattery9!", {})).rejects.toThrow(
+      ForbiddenException,
+    );
   });
 
   it("issues an access token and a refresh token on successful login", async () => {
@@ -80,7 +135,7 @@ describe("AuthService", () => {
         }),
       },
     } as unknown as PrismaService;
-    const service = new AuthService(prisma, buildJwt(), passwordService, hmacService, buildAudit(), buildConfig());
+    const service = buildService(prisma);
 
     const result = await service.login(user.email, "CorrectHorseBattery9!", {});
 
@@ -105,7 +160,7 @@ describe("AuthService", () => {
         updateMany: updateManyMock,
       },
     } as unknown as PrismaService;
-    const service = new AuthService(prisma, buildJwt(), passwordService, hmacService, audit, buildConfig());
+    const service = buildService(prisma, audit);
 
     await expect(service.refresh("some-reused-token", {})).rejects.toThrow(UnauthorizedException);
     expect(updateManyMock).toHaveBeenCalledWith(
@@ -129,7 +184,7 @@ describe("AuthService", () => {
         }),
       },
     } as unknown as PrismaService;
-    const service = new AuthService(prisma, buildJwt(), passwordService, hmacService, buildAudit(), buildConfig());
+    const service = buildService(prisma);
 
     await expect(service.refresh("expired-token", {})).rejects.toThrow(UnauthorizedException);
   });
@@ -151,7 +206,7 @@ describe("AuthService", () => {
         create: createMock,
       },
     } as unknown as PrismaService;
-    const service = new AuthService(prisma, buildJwt(), passwordService, hmacService, buildAudit(), buildConfig());
+    const service = buildService(prisma);
 
     const result = await service.refresh("valid-token", {});
 
@@ -160,5 +215,88 @@ describe("AuthService", () => {
     );
     expect(result.accessToken).toBe("signed.access.token");
     expect(createMock).toHaveBeenCalled();
+  });
+
+  describe("forgotPassword / resetPassword", () => {
+    it("does nothing and does not throw when the email is unknown (anti-enumeration)", async () => {
+      const prisma = {
+        user: { findUnique: jest.fn().mockResolvedValue(null) },
+      } as unknown as PrismaService;
+      const service = buildService(prisma);
+
+      await expect(service.forgotPassword("unknown@hotel.cm", {})).resolves.toBeUndefined();
+    });
+
+    it("creates a reset token and sends a notification when the user exists", async () => {
+      const user = await buildActiveUser("CorrectHorseBattery9!");
+      const notifications = buildNotifications();
+      const createMock = jest.fn().mockResolvedValue({});
+      const prisma = {
+        user: { findUnique: jest.fn().mockResolvedValue(user) },
+        passwordResetToken: { create: createMock },
+      } as unknown as PrismaService;
+      const service = new AuthService(
+        prisma,
+        buildJwt(),
+        passwordService,
+        hmacService,
+        buildAudit(),
+        notifications,
+        buildConfig(),
+      );
+
+      await service.forgotPassword(user.email, {});
+
+      expect(createMock).toHaveBeenCalled();
+      expect(notifications.send).toHaveBeenCalledWith(
+        expect.objectContaining({ userId: user.id, channel: "EMAIL" }),
+      );
+    });
+
+    it("rejects an expired or already-used reset token", async () => {
+      const prisma = {
+        passwordResetToken: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: "reset-1",
+            userId: "user-1",
+            usedAt: new Date(),
+            expiresAt: new Date(Date.now() + 100_000),
+          }),
+        },
+      } as unknown as PrismaService;
+      const service = buildService(prisma);
+
+      await expect(
+        service.resetPassword("some-token", "NewPassword9!", {}),
+      ).rejects.toThrow(UnauthorizedException);
+    });
+
+    it("updates the password and revokes all refresh tokens on a valid reset", async () => {
+      const transactionMock = jest.fn((ops: Promise<unknown>[]) => Promise.all(ops));
+      const prisma = {
+        passwordResetToken: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: "reset-1",
+            userId: "user-1",
+            usedAt: null,
+            expiresAt: new Date(Date.now() + 100_000),
+          }),
+          update: jest.fn().mockResolvedValue({}),
+        },
+        user: { update: jest.fn().mockResolvedValue({}) },
+        refreshToken: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        $transaction: transactionMock,
+      } as unknown as PrismaService;
+      const service = buildService(prisma);
+
+      await service.resetPassword("valid-token", "NewPassword9!", {});
+
+      expect(prisma.user.update).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { id: "user-1" } }),
+      );
+      expect(prisma.refreshToken.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { userId: "user-1", revokedAt: null } }),
+      );
+    });
   });
 });

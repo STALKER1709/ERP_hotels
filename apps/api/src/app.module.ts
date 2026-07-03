@@ -11,6 +11,11 @@ import { LicensingModule } from "./licensing/licensing.module";
 import { HotelsModule } from "./hotels/hotels.module";
 import { RoomsModule } from "./rooms/rooms.module";
 import { ReservationsModule } from "./reservations/reservations.module";
+import { BillingModule } from "./billing/billing.module";
+import { HousekeepingModule } from "./housekeeping/housekeeping.module";
+import { MaintenanceModule } from "./maintenance/maintenance.module";
+import { ReportingModule } from "./reporting/reporting.module";
+import { NotificationsModule } from "./notifications/notifications.module";
 import { JwtAuthGuard } from "./common/guards/jwt-auth.guard";
 import { PermissionsGuard } from "./common/guards/permissions.guard";
 import { HealthController } from "./health.controller";
@@ -27,11 +32,16 @@ import { HealthController } from "./health.controller";
     PrismaModule,
     AuditModule,
     SecurityModule,
+    NotificationsModule,
     AuthModule,
     LicensingModule,
     HotelsModule,
     RoomsModule,
     ReservationsModule,
+    BillingModule,
+    HousekeepingModule,
+    MaintenanceModule,
+    ReportingModule,
   ],
   controllers: [HealthController],
   providers: [

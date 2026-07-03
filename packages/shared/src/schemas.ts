@@ -1,6 +1,13 @@
 import { z } from "zod";
 import { PlanCode } from "./plans";
-import { ROOM_STATUS } from "./constants";
+import {
+  HOUSEKEEPING_STATUS,
+  INVOICE_LINE_CATEGORY,
+  MAINTENANCE_PRIORITY,
+  MAINTENANCE_STATUS,
+  PAYMENT_METHOD,
+  ROOM_STATUS,
+} from "./constants";
 
 /**
  * Schemas Zod partages entre l'API (validation serveur, source de verite) et
@@ -121,3 +128,73 @@ export const createReservationSchema = z
     path: ["checkOutDate"],
   });
 export type CreateReservationDto = z.infer<typeof createReservationSchema>;
+
+export const forgotPasswordSchema = z.object({
+  email: emailSchema,
+});
+export type ForgotPasswordDto = z.infer<typeof forgotPasswordSchema>;
+
+export const resetPasswordSchema = z.object({
+  token: z.string().trim().min(20).max(200),
+  newPassword: passwordSchema,
+});
+export type ResetPasswordDto = z.infer<typeof resetPasswordSchema>;
+
+export const addInvoiceLineSchema = z.object({
+  description: z.string().trim().min(1).max(200),
+  category: z.nativeEnum(INVOICE_LINE_CATEGORY),
+  quantity: z.number().int().min(1).max(1000).default(1),
+  unitPrice: z.number().nonnegative(),
+});
+export type AddInvoiceLineDto = z.infer<typeof addInvoiceLineSchema>;
+
+export const recordPaymentSchema = z
+  .object({
+    invoiceId: z.string().uuid(),
+    amount: z.number().positive(),
+    method: z.nativeEnum(PAYMENT_METHOD),
+    reference: z.string().trim().max(120).optional(),
+    cashSessionId: z.string().uuid().optional(),
+  })
+  .refine((data) => data.method !== PAYMENT_METHOD.MOBILE_MONEY || !!data.reference, {
+    message: "La reference de transaction mobile money est obligatoire",
+    path: ["reference"],
+  });
+export type RecordPaymentDto = z.infer<typeof recordPaymentSchema>;
+
+export const openCashSessionSchema = z.object({
+  openingBalance: z.number().nonnegative(),
+});
+export type OpenCashSessionDto = z.infer<typeof openCashSessionSchema>;
+
+export const closeCashSessionSchema = z.object({
+  closingBalance: z.number().nonnegative(),
+});
+export type CloseCashSessionDto = z.infer<typeof closeCashSessionSchema>;
+
+export const createHousekeepingTaskSchema = z.object({
+  roomId: z.string().uuid(),
+  type: z.string().trim().min(2).max(40).default("CLEANING"),
+  notes: z.string().trim().max(500).optional(),
+});
+export type CreateHousekeepingTaskDto = z.infer<typeof createHousekeepingTaskSchema>;
+
+export const updateHousekeepingStatusSchema = z.object({
+  status: z.nativeEnum(HOUSEKEEPING_STATUS),
+  assignedToUserId: z.string().uuid().optional(),
+});
+export type UpdateHousekeepingStatusDto = z.infer<typeof updateHousekeepingStatusSchema>;
+
+export const createMaintenanceTicketSchema = z.object({
+  roomId: z.string().uuid().optional(),
+  title: z.string().trim().min(2).max(150),
+  description: z.string().trim().min(2).max(1000),
+  priority: z.nativeEnum(MAINTENANCE_PRIORITY).default(MAINTENANCE_PRIORITY.MEDIUM),
+});
+export type CreateMaintenanceTicketDto = z.infer<typeof createMaintenanceTicketSchema>;
+
+export const updateMaintenanceTicketSchema = z.object({
+  status: z.nativeEnum(MAINTENANCE_STATUS),
+  assignedToUserId: z.string().uuid().optional(),
+});
+export type UpdateMaintenanceTicketDto = z.infer<typeof updateMaintenanceTicketSchema>;

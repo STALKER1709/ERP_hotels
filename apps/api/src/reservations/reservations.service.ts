@@ -3,12 +3,16 @@ import { RESERVATION_STATUS, ROOM_STATUS } from "@erp-hotels/shared";
 import type { CreateReservationDto } from "@erp-hotels/shared";
 import { PrismaService } from "../prisma/prisma.service";
 import { AuditService } from "../audit/audit.service";
+import { InvoicesService } from "../billing/invoices.service";
+
+const MILLISECONDS_PER_NIGHT = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class ReservationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly auditService: AuditService,
+    private readonly invoicesService: InvoicesService,
   ) {}
 
   async create(dto: CreateReservationDto, hotelId: string, actorUserId: string, organizationId: string) {
@@ -76,6 +80,10 @@ export class ReservationsService {
       userId: actorUserId,
     });
 
+    // Ouvre le folio du sejour : toutes les charges (restaurant, blanchisserie,
+    // et la nuitee elle-meme au depart) viendront s'y accumuler.
+    await this.invoicesService.openFolioForReservation(reservationId, hotelId, reservation.guestId);
+
     return updated;
   }
 
@@ -116,7 +124,35 @@ export class ReservationsService {
       userId: actorUserId,
     });
 
+    await this.chargeRoomStay(reservation, hotelId, actorUserId);
+
     return updated;
+  }
+
+  private async chargeRoomStay(
+    reservation: { id: string; roomId: string; guestId: string; checkInDate: Date; checkOutDate: Date },
+    hotelId: string,
+    actorUserId: string,
+  ): Promise<void> {
+    const room = await this.prisma.room.findUnique({ where: { id: reservation.roomId } });
+    if (!room) {
+      return;
+    }
+
+    const nights = Math.max(
+      1,
+      Math.ceil(
+        (reservation.checkOutDate.getTime() - reservation.checkInDate.getTime()) /
+          MILLISECONDS_PER_NIGHT,
+      ),
+    );
+
+    const invoice = await this.invoicesService.openFolioForReservation(
+      reservation.id,
+      hotelId,
+      reservation.guestId,
+    );
+    await this.invoicesService.ensureRoomChargeLine(invoice.id, nights, room.baseRate, actorUserId);
   }
 
   async cancel(reservationId: string, hotelId: string, actorUserId: string) {

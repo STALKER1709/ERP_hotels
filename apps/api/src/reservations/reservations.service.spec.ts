@@ -3,6 +3,7 @@ import { RESERVATION_STATUS, ROOM_STATUS } from "@erp-hotels/shared";
 import { ReservationsService } from "./reservations.service";
 import type { PrismaService } from "../prisma/prisma.service";
 import type { AuditService } from "../audit/audit.service";
+import type { InvoicesService } from "../billing/invoices.service";
 
 describe("ReservationsService", () => {
   const HOTEL_ID = "hotel-1";
@@ -25,6 +26,7 @@ describe("ReservationsService", () => {
     return {
       room: {
         findFirst: jest.fn().mockResolvedValue({ id: ROOM_ID, hotelId: HOTEL_ID, status: ROOM_STATUS.AVAILABLE }),
+        findUnique: jest.fn().mockResolvedValue({ id: ROOM_ID, baseRate: "15000" }),
         update: jest.fn().mockResolvedValue({ id: ROOM_ID }),
       },
       reservation: {
@@ -48,12 +50,19 @@ describe("ReservationsService", () => {
     return { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
   }
 
+  function buildInvoicesMock(): InvoicesService {
+    return {
+      openFolioForReservation: jest.fn().mockResolvedValue({ id: "invoice-1" }),
+      ensureRoomChargeLine: jest.fn().mockResolvedValue(undefined),
+    } as unknown as InvoicesService;
+  }
+
   describe("create", () => {
     it("throws NotFoundException when the room does not belong to the hotel", async () => {
       const prisma = buildPrismaMock({
         room: { findFirst: jest.fn().mockResolvedValue(null), update: jest.fn() },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       await expect(
         service.create(buildBaseDto(), HOTEL_ID, "user-1", ORG_ID),
@@ -68,7 +77,7 @@ describe("ReservationsService", () => {
           update: jest.fn(),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       await expect(
         service.create(buildBaseDto(), HOTEL_ID, "user-1", ORG_ID),
@@ -82,7 +91,7 @@ describe("ReservationsService", () => {
           create: jest.fn(),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       const reservation = await service.create(buildBaseDto(), HOTEL_ID, "user-1", ORG_ID);
 
@@ -92,7 +101,7 @@ describe("ReservationsService", () => {
 
     it("creates the reservation as CONFIRMED when the room is available", async () => {
       const prisma = buildPrismaMock();
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       const reservation = await service.create(buildBaseDto(), HOTEL_ID, "user-1", ORG_ID);
 
@@ -104,25 +113,26 @@ describe("ReservationsService", () => {
     it("rejects check-in when the reservation is not CONFIRMED", async () => {
       const prisma = buildPrismaMock({
         reservation: {
-          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.PENDING, roomId: ROOM_ID }),
+          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.PENDING, roomId: ROOM_ID, guestId: "guest-1" }),
           create: jest.fn(),
           update: jest.fn(),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       await expect(service.checkIn("res-1", HOTEL_ID, "user-1")).rejects.toThrow(ForbiddenException);
     });
 
-    it("moves the reservation to CHECKED_IN and the room to OCCUPIED", async () => {
+    it("moves the reservation to CHECKED_IN, the room to OCCUPIED, and opens the folio", async () => {
       const prisma = buildPrismaMock({
         reservation: {
-          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CONFIRMED, roomId: ROOM_ID }),
+          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CONFIRMED, roomId: ROOM_ID, guestId: "guest-1" }),
           create: jest.fn(),
           update: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CHECKED_IN }),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const invoicesService = buildInvoicesMock();
+      const service = new ReservationsService(prisma, buildAuditMock(), invoicesService);
 
       const result = await service.checkIn("res-1", HOTEL_ID, "user-1");
 
@@ -130,6 +140,7 @@ describe("ReservationsService", () => {
       expect(prisma.room.update).toHaveBeenCalledWith(
         expect.objectContaining({ data: { status: ROOM_STATUS.OCCUPIED } }),
       );
+      expect(invoicesService.openFolioForReservation).toHaveBeenCalledWith("res-1", HOTEL_ID, "guest-1");
     });
   });
 
@@ -137,25 +148,35 @@ describe("ReservationsService", () => {
     it("rejects check-out when the reservation is not CHECKED_IN", async () => {
       const prisma = buildPrismaMock({
         reservation: {
-          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CONFIRMED, roomId: ROOM_ID }),
+          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CONFIRMED, roomId: ROOM_ID, guestId: "guest-1" }),
           create: jest.fn(),
           update: jest.fn(),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       await expect(service.checkOut("res-1", HOTEL_ID, "user-1")).rejects.toThrow(ForbiddenException);
     });
 
-    it("moves the room to DIRTY and creates a housekeeping task", async () => {
+    it("moves the room to DIRTY, creates a housekeeping task and charges the stay", async () => {
+      const checkInDate = new Date("2026-08-01T12:00:00Z");
+      const checkOutDate = new Date("2026-08-03T12:00:00Z");
       const prisma = buildPrismaMock({
         reservation: {
-          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CHECKED_IN, roomId: ROOM_ID }),
+          findFirst: jest.fn().mockResolvedValue({
+            id: "res-1",
+            status: RESERVATION_STATUS.CHECKED_IN,
+            roomId: ROOM_ID,
+            guestId: "guest-1",
+            checkInDate,
+            checkOutDate,
+          }),
           create: jest.fn(),
           update: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CHECKED_OUT }),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const invoicesService = buildInvoicesMock();
+      const service = new ReservationsService(prisma, buildAuditMock(), invoicesService);
 
       const result = await service.checkOut("res-1", HOTEL_ID, "user-1");
 
@@ -164,6 +185,7 @@ describe("ReservationsService", () => {
         expect.objectContaining({ data: { status: ROOM_STATUS.DIRTY } }),
       );
       expect(prisma.housekeepingTask.create).toHaveBeenCalled();
+      expect(invoicesService.ensureRoomChargeLine).toHaveBeenCalledWith("invoice-1", 2, "15000", "user-1");
     });
   });
 
@@ -171,12 +193,12 @@ describe("ReservationsService", () => {
     it("rejects cancellation of an already checked-in reservation", async () => {
       const prisma = buildPrismaMock({
         reservation: {
-          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CHECKED_IN, roomId: ROOM_ID }),
+          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CHECKED_IN, roomId: ROOM_ID, guestId: "guest-1" }),
           create: jest.fn(),
           update: jest.fn(),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       await expect(service.cancel("res-1", HOTEL_ID, "user-1")).rejects.toThrow(ForbiddenException);
     });
@@ -184,12 +206,12 @@ describe("ReservationsService", () => {
     it("cancels a pending reservation", async () => {
       const prisma = buildPrismaMock({
         reservation: {
-          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CONFIRMED, roomId: ROOM_ID }),
+          findFirst: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CONFIRMED, roomId: ROOM_ID, guestId: "guest-1" }),
           create: jest.fn(),
           update: jest.fn().mockResolvedValue({ id: "res-1", status: RESERVATION_STATUS.CANCELLED }),
         },
       });
-      const service = new ReservationsService(prisma, buildAuditMock());
+      const service = new ReservationsService(prisma, buildAuditMock(), buildInvoicesMock());
 
       const result = await service.cancel("res-1", HOTEL_ID, "user-1");
       expect(result.status).toBe(RESERVATION_STATUS.CANCELLED);

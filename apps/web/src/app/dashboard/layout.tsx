@@ -5,12 +5,17 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "@/lib/auth-context";
 import { useLocale } from "@/i18n/locale-context";
+import { NotificationsBell } from "@/components/notifications-bell";
 
 const NAV_ITEMS = [
   { href: "/dashboard", labelKey: "nav.dashboard" as const },
   { href: "/dashboard/hotels", labelKey: "nav.hotels" as const },
   { href: "/dashboard/rooms", labelKey: "nav.rooms" as const },
   { href: "/dashboard/reservations", labelKey: "nav.reservations" as const },
+  { href: "/dashboard/billing", labelKey: "nav.billing" as const },
+  { href: "/dashboard/housekeeping", labelKey: "nav.housekeeping" as const },
+  { href: "/dashboard/maintenance", labelKey: "nav.maintenance" as const },
+  { href: "/dashboard/reports", labelKey: "nav.reports" as const },
 ];
 
 export default function DashboardLayout({ children }: { children: React.ReactNode }): JSX.Element | null {
@@ -65,6 +70,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           <div className="mb-2">
             {user.firstName} {user.lastName}
             <div className="text-slate-500">{user.roleName}</div>
+          </div>
+          <div className="mb-2">
+            <NotificationsBell />
           </div>
           <button
             type="button"

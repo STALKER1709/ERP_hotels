@@ -102,22 +102,59 @@ model User {
   isActive     Boolean @default(true)
   lastLoginAt  DateTime?
 
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  refreshTokens       RefreshToken[]
-  createdReservations Reservation[]       @relation("ReservationCreatedBy")
-  receivedPayments    Payment[]           @relation("PaymentReceivedBy")
-  openedCashSessions  CashSession[]       @relation("CashSessionOpenedBy")
-  closedCashSessions  CashSession[]       @relation("CashSessionClosedBy")
+  refreshTokens        RefreshToken[]
+  passwordResetTokens  PasswordResetToken[]
+  notifications        Notification[]
+  createdReservations  Reservation[]       @relation("ReservationCreatedBy")
+  receivedPayments     Payment[]           @relation("PaymentReceivedBy")
+  openedCashSessions   CashSession[]       @relation("CashSessionOpenedBy")
+  closedCashSessions   CashSession[]       @relation("CashSessionClosedBy")
   assignedHousekeeping HousekeepingTask[] @relation("HousekeepingAssignedTo")
-  reportedTickets     MaintenanceTicket[] @relation("MaintenanceReportedBy")
-  assignedTickets     MaintenanceTicket[] @relation("MaintenanceAssignedTo")
-  auditLogs           AuditLog[]
+  reportedTickets      MaintenanceTicket[] @relation("MaintenanceReportedBy")
+  assignedTickets      MaintenanceTicket[] @relation("MaintenanceAssignedTo")
+  auditLogs            AuditLog[]
 
   @@index([organizationId])
   @@index([hotelId])
   @@map("users")
+}
+
+model PasswordResetToken {
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  ipAddress String?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("password_reset_tokens")
+}
+
+model Notification {
+  id     String  @id @default(uuid())
+  userId String
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  channel String @default("IN_APP")
+  title   String
+  body    String
+  metadata Json?
+
+  readAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt])
+  @@map("notifications")
 }
 
 model RefreshToken {

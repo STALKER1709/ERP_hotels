@@ -89,6 +89,9 @@ export default function LoginPage(): JSX.Element {
             >
               {isSubmitting ? t("common.loading") : t("login.submit")}
             </button>
+            <a href="/forgot-password" className="block text-center text-xs text-slate-500 hover:text-slate-700">
+              {t("login.forgotPassword")}
+            </a>
           </form>
         </div>
       </div>

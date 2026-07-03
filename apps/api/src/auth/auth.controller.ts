@@ -1,8 +1,8 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, Req, Res, UnauthorizedException } from "@nestjs/common";
 import { Throttle } from "@nestjs/throttler";
 import type { CookieOptions, Request, Response } from "express";
-import { loginSchema } from "@erp-hotels/shared";
-import type { LoginDto } from "@erp-hotels/shared";
+import { forgotPasswordSchema, loginSchema, resetPasswordSchema } from "@erp-hotels/shared";
+import type { ForgotPasswordDto, LoginDto, ResetPasswordDto } from "@erp-hotels/shared";
 import { REFRESH_TOKEN_TTL_SECONDS } from "@erp-hotels/shared";
 import { AuthService, LoginResult } from "./auth.service";
 import { Public } from "../common/decorators/public.decorator";
@@ -63,6 +63,28 @@ export class AuthController {
       await this.authService.logout(refreshToken);
     }
     res.clearCookie(REFRESH_COOKIE_NAME, this.cookieOptions());
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Post("forgot-password")
+  async forgotPassword(
+    @Body(new ZodValidationPipe(forgotPasswordSchema)) dto: ForgotPasswordDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    await this.authService.forgotPassword(dto.email, { ipAddress: req.ip });
+  }
+
+  @Public()
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @Post("reset-password")
+  async resetPassword(
+    @Body(new ZodValidationPipe(resetPasswordSchema)) dto: ResetPasswordDto,
+    @Req() req: Request,
+  ): Promise<void> {
+    await this.authService.resetPassword(dto.token, dto.newPassword, { ipAddress: req.ip });
   }
 
   private setRefreshCookie(res: Response, refreshToken: string): void {
